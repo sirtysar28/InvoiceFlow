@@ -70,16 +70,6 @@ php artisan storage:link
 php artisan serve
 ```
 
-Buka `http://localhost:8000` di browser.
-
----
-
-## 👤 Akun Demo
-
-- **Email:** admin@invoiceflow.com
-- **Password:** password
-
----
 
 ## 📱 Konfigurasi WhatsApp Gateway
 
