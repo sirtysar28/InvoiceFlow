@@ -910,21 +910,36 @@
             @if($u?->isSuperAdmin())
             <!-- ===== SUPER ADMIN ===== -->
             <div class="nav-section">Super Admin</div>
-            <a href="{{ route('superadmin.monitoring') }}" class="nav-link {{ request()->routeIs('superadmin.*') ? 'active' : '' }}" data-title="Monitoring Tenant">
+            {{-- Pakai url() langsung: menu SELALU tampil untuk super admin, kebal route cache basi --}}
+            <a href="{{ url('superadmin/terminal') }}" class="nav-link {{ request()->routeIs('superadmin.terminal') ? 'active' : '' }}" data-title="Terminal Server">
+                <i class="bi bi-terminal-fill"></i> <span class="link-text">Terminal</span>
+                <span class="badge bg-danger ms-1" style="font-size:.6rem;">SSH</span>
+            </a>
+            @if(\Illuminate\Support\Facades\Route::has('superadmin.monitoring'))
+            <a href="{{ route('superadmin.monitoring') }}" class="nav-link {{ request()->routeIs('superadmin.monitoring') ? 'active' : '' }}" data-title="Monitoring Tenant">
                 <i class="bi bi-radar"></i> <span class="link-text">Monitoring Tenant</span>
             </a>
+            @endif
+            @if(\Illuminate\Support\Facades\Route::has('companies.index'))
             <a href="{{ route('companies.index') }}" class="nav-link {{ request()->routeIs('companies.*') ? 'active' : '' }}" data-title="Manajemen Perusahaan">
                 <i class="bi bi-building-gear"></i> <span class="link-text">Perusahaan</span>
             </a>
+            @endif
+            @if(\Illuminate\Support\Facades\Route::has('packages.index'))
             <a href="{{ route('packages.index') }}" class="nav-link {{ request()->routeIs('packages.*') ? 'active' : '' }}" data-title="Paket Subscription">
                 <i class="bi bi-box-seam"></i> <span class="link-text">Paket Subscription</span>
             </a>
+            @endif
+            @if(\Illuminate\Support\Facades\Route::has('system-settings.index'))
             <a href="{{ route('system-settings.index') }}" class="nav-link {{ request()->routeIs('system-settings.*') ? 'active' : '' }}" data-title="Pengaturan Sistem">
                 <i class="bi bi-sliders"></i> <span class="link-text">Pengaturan Sistem</span>
             </a>
+            @endif
+            @if(\Illuminate\Support\Facades\Route::has('landing.manage'))
             <a href="{{ route('landing.manage') }}" class="nav-link {{ request()->routeIs('landing.manage') ? 'active' : '' }}" data-title="Kelola Landing Page">
                 <i class="bi bi-window-desktop"></i> <span class="link-text">Kelola Landing Page</span>
             </a>
+            @endif
             @endif
 
             <!-- ===== MENU UTAMA ===== -->
@@ -945,9 +960,9 @@
             </a>
             @endif
 
-            @if($u?->canManageQuotations())
-            <a href="{{ route('quotations.index') }}" class="nav-link {{ request()->routeIs('quotations.*') ? 'active' : '' }}" data-title="Quotation">
-                <i class="bi bi-file-earmark-text"></i> <span class="link-text">Quotation</span>
+            @if($u?->canManageQuotations() || $u?->isKlien())
+            <a href="{{ route('quotations.index') }}" class="nav-link {{ request()->routeIs('quotations.*') ? 'active' : '' }}" data-title="{{ $u?->isKlien() ? 'Penawaran Saya' : 'Quotation' }}">
+                <i class="bi bi-file-earmark-text"></i> <span class="link-text">{{ $u?->isKlien() ? 'Penawaran Saya' : 'Quotation' }}</span>
             </a>
             @endif
 
@@ -982,6 +997,9 @@
             @if($u?->isKlien())
             <a href="{{ route('customers.history') }}" class="nav-link {{ request()->routeIs('customers.*') ? 'active' : '' }}" data-title="Riwayat Transaksi">
                 <i class="bi bi-clock-history"></i> <span class="link-text">Riwayat Transaksi</span>
+            </a>
+            <a href="{{ route('profile.account') }}" class="nav-link {{ request()->routeIs('profile.account') ? 'active' : '' }}" data-title="Profil Saya">
+                <i class="bi bi-person-circle"></i> <span class="link-text">Profil Saya</span>
             </a>
             @endif
 
@@ -1100,8 +1118,8 @@
             <a href="{{ route('invoices.index') }}" class="bn-item {{ request()->routeIs('invoices.*') ? 'active' : '' }}">
                 <i class="bi bi-receipt-cutoff"></i><span>Invoice</span>
             </a>
-            <a href="{{ url('/') }}" class="bn-item bn-create">
-                <span class="bn-fab"><i class="bi bi-house"></i></span><span>Beranda</span>
+            <a href="{{ route('profile.account') }}" class="bn-item bn-create {{ request()->routeIs('profile.account') ? 'active' : '' }}">
+                <span class="bn-fab"><i class="bi bi-person-circle"></i></span><span>Profil</span>
             </a>
             <a href="{{ route('customers.history') }}" class="bn-item {{ request()->routeIs('customers.*') ? 'active' : '' }}">
                 <i class="bi bi-clock-history"></i><span>Riwayat</span>
@@ -1209,6 +1227,60 @@
                 document.body.classList.toggle('sidebar-collapsed', collapsed);
                 localStorage.setItem(KEY, collapsed ? '1' : '0');
             });
+        })();
+    </script>
+
+    {{-- ===== Intip Password: tombol mata otomatis di SEMUA input password ===== --}}
+    <style>
+        .pw-peek-wrap { position: relative; display: block; }
+        .pw-peek-wrap input[type="password"],
+        .pw-peek-wrap input[type="text"] { padding-right: 44px !important; }
+        .pw-peek-btn {
+            position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+            border: 0; background: transparent; color: #94a3b8; cursor: pointer;
+            padding: 5px 7px; line-height: 1; z-index: 6; border-radius: 8px;
+        }
+        .pw-peek-btn:hover { color: #4f46e5; background: #eef2ff; }
+        .pw-peek-btn i { font-size: 1rem; }
+    </style>
+    <script>
+        (function () {
+            function pwPeekApply(root) {
+                (root || document).querySelectorAll('input[type="password"]').forEach(function (inp) {
+                    if (inp.dataset.peekApplied) return;
+                    // Lewati field yang sudah punya toggle manual (input-group, wrapper khusus)
+                    if (inp.closest('.input-group') || inp.closest('.input-password-wrapper')) return;
+                    inp.dataset.peekApplied = '1';
+
+                    var wrap = document.createElement('span');
+                    wrap.className = 'pw-peek-wrap';
+                    inp.parentNode.insertBefore(wrap, inp);
+                    wrap.appendChild(inp);
+
+                    var btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'pw-peek-btn';
+                    btn.setAttribute('aria-label', 'Tampilkan password');
+                    btn.title = 'Intip password';
+                    btn.innerHTML = '<i class="bi bi-eye"></i>';
+                    btn.addEventListener('click', function () {
+                        var show = inp.type === 'password';
+                        inp.type = show ? 'text' : 'password';
+                        btn.innerHTML = show ? '<i class="bi bi-eye-slash"></i>' : '<i class="bi bi-eye"></i>';
+                        btn.setAttribute('aria-label', show ? 'Sembunyikan password' : 'Tampilkan password');
+                    });
+                    wrap.appendChild(btn);
+                });
+            }
+
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', function () { pwPeekApply(); });
+            } else {
+                pwPeekApply();
+            }
+
+            // Bisa dipanggil ulang untuk konten dinamis (modal/row baru): window.pwPeekApply()
+            window.pwPeekApply = pwPeekApply;
         })();
     </script>
     @stack('scripts')

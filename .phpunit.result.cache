@@ -1,0 +1,1 @@
+{"version":2,"defects":{"Tests\\Feature\\KlienQuotationAccessTest::test_klien_hanya_bisa_melihat_penawaran_miliknya":7},"times":{"Tests\\Feature\\KlienQuotationAccessTest::test_klien_hanya_bisa_melihat_penawaran_miliknya":0.41,"Tests\\Feature\\ProfileAccountTest::test_klien_bisa_update_profil_dan_ganti_password":2.039}}

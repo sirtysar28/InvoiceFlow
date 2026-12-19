@@ -138,6 +138,19 @@
     </div>
     @endif
 
+    {{-- Tanda tangan digital pengirim --}}
+    <div style="margin-top:35px; text-align:right;">
+        <div class="label">Hormat Kami,</div>
+        @if($businessProfile && $businessProfile->signature)
+            <img src="{{ storage_path('app/public/' . $businessProfile->signature) }}" style="max-height:65px;"><br>
+        @else
+            <div style="height:55px;"></div>
+        @endif
+        <div style="border-top:1px solid #94a3b8; display:inline-block; padding-top:4px; min-width:180px; font-weight:600;">
+            {{ $businessProfile?->business_name ?? '—' }}
+        </div>
+    </div>
+
     <div class="footer">
         Invoice ini dibuat oleh InvoiceFlow &middot; {{ now()->format('d/m/Y H:i') }}
     </div>

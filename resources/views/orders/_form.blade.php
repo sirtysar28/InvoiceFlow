@@ -131,15 +131,15 @@ function addItem() {
     row.innerHTML = `
         <div class="col-md-6">
             <label class="form-label small text-muted">Deskripsi</label>
-            <input type="text" name="items[\${itemIndex}][description]" class="form-control item-desc" placeholder="Deskripsi item...">
+            <input type="text" name="items[${itemIndex}][description]" class="form-control item-desc" placeholder="Deskripsi item...">
         </div>
         <div class="col-md-2 col-6">
             <label class="form-label small text-muted">Qty</label>
-            <input type="number" name="items[\${itemIndex}][quantity]" class="form-control item-qty" value="1" min="1" required>
+            <input type="number" name="items[${itemIndex}][quantity]" class="form-control item-qty" value="1" min="1" required>
         </div>
         <div class="col-md-3 col-6">
             <label class="form-label small text-muted">Harga Satuan</label>
-            <input type="number" name="items[\${itemIndex}][unit_price]" class="form-control item-price" value="0" min="0" step="0.01" required>
+            <input type="number" name="items[${itemIndex}][unit_price]" class="form-control item-price" value="0" min="0" step="0.01" required>
         </div>
         <div class="col-md-1">
             <button type="button" class="btn btn-outline-danger w-100" onclick="removeItem(this)"><i class="bi bi-trash"></i></button>

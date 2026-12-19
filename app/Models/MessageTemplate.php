@@ -20,6 +20,23 @@ class MessageTemplate extends Model
 
     const TYPE_WHATSAPP = 'whatsapp';
     const TYPE_EMAIL = 'email';
+    const TYPE_WHATSAPP_PAID = 'whatsapp_paid';
+    const TYPE_EMAIL_PAID = 'email_paid';
+    const TYPE_WHATSAPP_QUOTATION = 'whatsapp_quotation';
+    const TYPE_EMAIL_QUOTATION = 'email_quotation';
+
+    /** Label tipe template untuk ditampilkan di UI. */
+    public static function typeOptions(): array
+    {
+        return [
+            self::TYPE_WHATSAPP => 'WhatsApp — Invoice Baru',
+            self::TYPE_EMAIL => 'Email — Invoice Baru',
+            self::TYPE_WHATSAPP_PAID => 'WhatsApp — Konfirmasi Lunas',
+            self::TYPE_EMAIL_PAID => 'Email — Konfirmasi Lunas',
+            self::TYPE_WHATSAPP_QUOTATION => 'WhatsApp — Penawaran',
+            self::TYPE_EMAIL_QUOTATION => 'Email — Penawaran',
+        ];
+    }
 
     public function user()
     {
@@ -49,7 +66,23 @@ class MessageTemplate extends Model
             '{nama_klien}' => $invoice->client_name,
             '{total}' => number_format($invoice->total, 0, ',', '.'),
             '{tanggal_jatuh_tempo}' => $invoice->due_date ? $invoice->due_date->format('d/m/Y') : '-',
+            '{tanggal_lunas}' => $invoice->paid_at ? $invoice->paid_at->format('d/m/Y') : '-',
             '{link_invoice}' => route('invoices.public', $invoice->id),
+        ];
+
+        $body = str_replace(array_keys($replacements), array_values($replacements), $this->body);
+
+        return $this->normalizeNewlines($body);
+    }
+
+    public function getParsedBodyForQuotation(Quotation $quotation): string
+    {
+        $replacements = [
+            '{no_penawaran}' => $quotation->quote_number,
+            '{nama_klien}' => $quotation->client_name,
+            '{total}' => number_format($quotation->total, 0, ',', '.'),
+            '{berlaku_sampai}' => $quotation->valid_until ? $quotation->valid_until->format('d/m/Y') : '-',
+            '{link_penawaran}' => \Illuminate\Support\Facades\URL::signedRoute('quotations.pdf-public', $quotation),
         ];
 
         $body = str_replace(array_keys($replacements), array_values($replacements), $this->body);

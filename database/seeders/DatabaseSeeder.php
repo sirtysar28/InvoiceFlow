@@ -72,6 +72,40 @@ class DatabaseSeeder extends Seeder
             ]
         );
 
+        MessageTemplate::updateOrCreate(
+            ['user_id' => $user->id, 'type' => 'whatsapp_paid'],
+            [
+                'name' => 'Template WA Bukti Lunas',
+                'body' => "Halo {nama_klien},\n\n✅ *PEMBAYARAN LUNAS* ✅\n\nTerima kasih, pembayaran untuk invoice berikut telah kami terima:\n📄 No. Invoice: {no_invoice}\n💰 Total Dibayar: Rp {total}\n📅 Tanggal Lunas: {tanggal_lunas}\n\nInvoice berstatus LUNAS dapat dilihat di:\n🔗 {link_invoice}\n\nTerima kasih atas kepercayaan Anda! 🙏",
+            ]
+        );
+
+        MessageTemplate::updateOrCreate(
+            ['user_id' => $user->id, 'type' => 'email_paid'],
+            [
+                'name' => 'Template Email Bukti Lunas',
+                'subject' => 'Bukti Lunas Invoice #{no_invoice} - {nama_klien}',
+                'body' => "Halo {nama_klien},\n\nPembayaran invoice berikut telah kami terima dan berstatus *LUNAS*:\n\nNo. Invoice: {no_invoice}\nTotal Dibayar: Rp {total}\nTanggal Lunas: {tanggal_lunas}\n\nBukti lunas (PDF ber-stempel LUNAS) terlampir pada email ini.\n\nTerima kasih atas pembayarannya! 🙏",
+            ]
+        );
+
+        MessageTemplate::updateOrCreate(
+            ['user_id' => $user->id, 'type' => 'whatsapp_quotation'],
+            [
+                'name' => 'Template WA Penawaran',
+                'body' => "Halo {nama_klien},\n\nBerikut penawaran harga kami untuk Anda:\n📄 No. Penawaran: {no_penawaran}\n💰 Total: Rp {total}\n📅 Berlaku Sampai: {berlaku_sampai}\n\nUnduh PDF penawaran:\n🔗 {link_penawaran}\n\nJika berkenan, silakan balas untuk konfirmasi.\n\nTerima kasih! 🙏",
+            ]
+        );
+
+        MessageTemplate::updateOrCreate(
+            ['user_id' => $user->id, 'type' => 'email_quotation'],
+            [
+                'name' => 'Template Email Penawaran',
+                'subject' => 'Penawaran {no_penawaran} - {nama_klien}',
+                'body' => "Halo {nama_klien},\n\nBerikut kami sampaikan penawaran harga:\n\nNo. Penawaran: {no_penawaran}\nTotal: Rp {total}\nBerlaku Sampai: {berlaku_sampai}\n\nDetail penawaran terlampir dalam bentuk PDF.\n\nTerima kasih.",
+            ]
+        );
+
         // ===== Sample invoices (hanya dibuat jika belum ada) =====
         $this->createSampleInvoice($user, [
             'invoice_number' => 'INV/202501/001',

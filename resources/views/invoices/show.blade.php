@@ -34,6 +34,10 @@
                     @if(!$invoice->is_paid)
                     <form action="{{ route('invoices.mark-paid', $invoice) }}" method="POST" class="d-inline">
                         @csrf
+                        <div class="form-check mb-2" style="font-size:.85rem;">
+                            <input class="form-check-input" type="checkbox" name="notify_wa" value="1" id="notifyWa" checked>
+                            <label class="form-check-label" for="notifyWa">Kirim bukti lunas via WA</label>
+                        </div>
                         <button class="btn btn-success" onclick="return confirm('Tandai invoice ini sebagai lunas?')">
                             <i class="bi bi-check-lg"></i> Tandai Lunas
                         </button>
@@ -51,6 +55,11 @@
                     <a href="{{ route('invoices.pdf', $invoice) }}" class="btn btn-outline-secondary">
                         <i class="bi bi-download"></i> PDF
                     </a>
+                    @if($invoice->is_paid)
+                    <a href="{{ route('invoices.pdf-paid', $invoice) }}" class="btn btn-outline-success">
+                        <i class="bi bi-file-earmark-check"></i> PDF Lunas
+                    </a>
+                    @endif
                 </div>
             </div>
 
@@ -166,16 +175,28 @@
 
     <!-- Sidebar Actions -->
     <div class="col-lg-4">
-        <!-- Send Invoice -->
+        <!-- Send Invoice / Bukti Lunas -->
         @if(!auth()->user()?->isKlien())
         <div class="card card-stat p-4 mb-3">
-            <h6 class="fw-bold mb-3"><i class="bi bi-send me-2"></i>Kirim Invoice ke Klien</h6>
+            @unless($invoice->is_paid)
+            <h6 class="fw-bold mb-3"><i class="bi bi-send me-2"></i>Kirim Tagihan ke Klien</h6>
 
-            <!-- WhatsApp -->
+            @unless($waConfigured)
+            <div class="alert alert-warning small py-2 px-3 mb-3">
+                <i class="bi bi-exclamation-triangle"></i> API Fonnte belum dikonfigurasi —
+                <a href="{{ route('notifications.index') }}" class="fw-semibold">atur di Pengaturan WhatsApp</a>.
+            </div>
+            @endunless
+
+            <!-- WhatsApp (otomatis via Fonnte) -->
             @if($invoice->client_phone)
-            <a href="{{ route('invoices.send-wa', $invoice) }}" class="btn w-100 mb-2 text-white" style="background:#25D366;" target="_blank">
-                <i class="bi bi-whatsapp"></i> Kirim via WhatsApp
-            </a>
+            <form action="{{ route('invoices.send-wa', $invoice) }}" method="POST" class="mb-2"
+                  onsubmit="return confirm('Kirim tagihan via WhatsApp (Fonnte) ke {{ addslashes($invoice->client_name) }}?')">
+                @csrf
+                <button class="btn w-100 text-white" style="background:#25D366;" {{ $waConfigured ? '' : 'disabled' }}>
+                    <i class="bi bi-whatsapp"></i> Kirim Tagihan via WA
+                </button>
+            </form>
             @else
             <button class="btn w-100 mb-2 btn-outline-secondary" disabled>
                 <i class="bi bi-whatsapp"></i> No. HP tidak tersedia
@@ -186,6 +207,56 @@
             <button class="btn w-100 btn-outline-primary" data-bs-toggle="modal" data-bs-target="#emailModal">
                 <i class="bi bi-envelope"></i> Kirim via Email
             </button>
+            @else
+            <h6 class="fw-bold mb-1"><i class="bi bi-patch-check me-2"></i>Kirim Bukti Lunas</h6>
+            <p class="text-muted small mb-3">Invoice sudah <strong class="text-success">LUNAS</strong> — kirim konfirmasi ke klien:</p>
+
+            @unless($waConfigured)
+            <div class="alert alert-warning small py-2 px-3 mb-3">
+                <i class="bi bi-exclamation-triangle"></i> API Fonnte belum dikonfigurasi —
+                <a href="{{ route('notifications.index') }}" class="fw-semibold">atur di Pengaturan WhatsApp</a>.
+            </div>
+            @endunless
+
+            <!-- WhatsApp bukti lunas (otomatis via Fonnte) -->
+            @if($invoice->client_phone)
+            @if($paidWaSent)
+            <div class="alert alert-success small py-2 px-3 mb-2">
+                <i class="bi bi-check-circle"></i> Bukti lunas WA <strong>sudah dikirim</strong>
+                @if($paidWaLog) — {{ $paidWaLog->sent_at?->format('d/m/Y H:i') }} @endif
+            </div>
+            <form action="{{ route('invoices.send-wa-paid', $invoice) }}" method="POST" class="mb-2 wa-send-form"
+                  onsubmit="return confirm('Bukti lunas SUDAH PERNAH dikirim via WhatsApp. Kirim ulang ke {{ addslashes($invoice->client_name) }}? Klien bisa menerima pesan duplikat.')">
+                @csrf
+                <input type="hidden" name="force" value="1">
+                <button class="btn w-100 text-white" style="background:#25D366;" {{ $waConfigured ? '' : 'disabled' }}>
+                    <i class="bi bi-arrow-repeat"></i> Kirim Ulang WA Bukti Lunas
+                </button>
+            </form>
+            @else
+            <form action="{{ route('invoices.send-wa-paid', $invoice) }}" method="POST" class="mb-2 wa-send-form"
+                  onsubmit="return confirm('Kirim bukti lunas via WhatsApp (Fonnte) ke {{ addslashes($invoice->client_name) }}?')">
+                @csrf
+                <button class="btn w-100 text-white" style="background:#25D366;" {{ $waConfigured ? '' : 'disabled' }}>
+                    <i class="bi bi-whatsapp"></i> Kirim WA Bukti Lunas
+                </button>
+            </form>
+            @endif
+            @else
+            <button class="btn w-100 mb-2 btn-outline-secondary" disabled>
+                <i class="bi bi-whatsapp"></i> No. HP tidak tersedia
+            </button>
+            @endif
+
+            <!-- Email bukti lunas + lampiran PDF -->
+            <button class="btn w-100 btn-outline-primary mb-2" data-bs-toggle="modal" data-bs-target="#paidEmailModal">
+                <i class="bi bi-envelope-check"></i> Kirim Email + PDF Lunas
+            </button>
+
+            <a href="{{ route('invoices.pdf-paid', $invoice) }}" class="btn w-100 btn-outline-success">
+                <i class="bi bi-file-earmark-pdf"></i> Unduh PDF Lunas
+            </a>
+            @endunless
         </div>
         @endif
 
@@ -271,4 +342,58 @@
     </div>
 </div>
 
+<!-- Paid Email Modal (Bukti Lunas + PDF) -->
+<div class="modal fade" id="paidEmailModal" tabindex="-1">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <form method="POST" action="{{ route('invoices.send-email-paid', $invoice) }}">
+                @csrf
+                <div class="modal-header">
+                    <h5 class="modal-title fw-bold text-success"><i class="bi bi-envelope-check"></i> Kirim Bukti Lunas via Email</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-success small">
+                        <i class="bi bi-paperclip"></i> <strong>PDF bukti lunas (ber-stempel LUNAS)</strong> akan otomatis dilampirkan pada email ini.
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Ke</label>
+                        <input type="text" class="form-control" value="{{ $invoice->client_email }}" disabled>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Subject</label>
+                        <input type="text" name="subject" class="form-control"
+                            value="{{ $emailPaidTemplate ? str_replace(['{no_invoice}','{nama_klien}'], [$invoice->invoice_number, $invoice->client_name], $emailPaidTemplate->subject ?? '') : 'Bukti Lunas Invoice #'.$invoice->invoice_number.' - '.$invoice->client_name }}"
+                            required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Pesan</label>
+                        <textarea name="message" class="form-control" rows="8" required>{{ $emailPaidTemplate ? $emailPaidTemplate->getParsedBody($invoice) : "Halo {$invoice->client_name},\n\nPembayaran invoice berikut telah kami terima dan berstatus LUNAS:\n\nNo. Invoice: {$invoice->invoice_number}\nTotal Dibayar: Rp " . number_format($invoice->total, 0, ',', '.') . "\nTanggal Lunas: " . ($invoice->paid_at?->format('d/m/Y') ?? '-') . "\n\nBukti lunas (PDF) terlampir pada email ini.\n\nTerima kasih atas pembayarannya!" }}</textarea>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
+                    <button type="submit" class="btn btn-success">
+                        <i class="bi bi-send"></i> Kirim Email + PDF
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
 @endsection
+
+@push('scripts')
+<script>
+    // Proteksi dobel-klik: tombol WA di-disable segera setelah form di-submit.
+    document.querySelectorAll('.wa-send-form').forEach(function (form) {
+        form.addEventListener('submit', function () {
+            var btn = form.querySelector('button[type=submit], button:not([type])');
+            if (btn && !btn.disabled) {
+                setTimeout(function () { btn.disabled = true; }, 0);
+            }
+        });
+    });
+</script>
+@endpush

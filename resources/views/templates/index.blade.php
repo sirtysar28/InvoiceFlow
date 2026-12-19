@@ -12,7 +12,8 @@
 <!-- Available Variables -->
 <div class="alert alert-info small mb-4">
     <i class="bi bi-info-circle"></i> <strong>Variabel yang tersedia:</strong>
-    <code>{no_invoice}</code> <code>{nama_klien}</code> <code>{total}</code> <code>{tanggal_jatuh_tempo}</code> <code>{link_invoice}</code>
+    <code>{no_invoice}</code> <code>{nama_klien}</code> <code>{total}</code> <code>{tanggal_jatuh_tempo}</code> <code>{tanggal_lunas}</code> <code>{link_invoice}</code>
+    <br><small class="text-muted">Khusus template <strong>Penawaran</strong>: <code>{no_penawaran}</code> <code>{berlaku_sampai}</code> <code>{link_penawaran}</code> (link unduh PDF untuk klien). <strong>{tanggal_lunas}</strong> khusus template Konfirmasi Lunas.</small>
 </div>
 
 <div class="table-container p-3">
@@ -34,7 +35,15 @@
                     <td class="fw-semibold" data-label="Nama">{{ $tpl->name }}</td>
                     <td data-label="Tipe">
                         @if($tpl->type == 'whatsapp')
-                            <span class="badge bg-success"><i class="bi bi-whatsapp"></i> WhatsApp</span>
+                            <span class="badge bg-success"><i class="bi bi-whatsapp"></i> WA — Tagihan</span>
+                        @elseif($tpl->type == 'whatsapp_paid')
+                            <span class="badge bg-success"><i class="bi bi-whatsapp"></i> WA — Lunas</span>
+                        @elseif($tpl->type == 'whatsapp_quotation')
+                            <span class="badge bg-success"><i class="bi bi-whatsapp"></i> WA — Penawaran</span>
+                        @elseif($tpl->type == 'email_quotation')
+                            <span class="badge bg-primary"><i class="bi bi-file-earmark-text"></i> Email — Penawaran</span>
+                        @elseif($tpl->type == 'email_paid')
+                            <span class="badge bg-primary"><i class="bi bi-envelope-check"></i> Email — Lunas</span>
                         @else
                             <span class="badge bg-primary"><i class="bi bi-envelope"></i> Email</span>
                         @endif
@@ -88,8 +97,12 @@
                     <div class="mb-3">
                         <label class="form-label">Tipe</label>
                         <select name="type" class="form-select" required>
-                            <option value="whatsapp">WhatsApp</option>
-                            <option value="email">Email</option>
+                            <option value="whatsapp">WhatsApp — Invoice/Tagihan</option>
+                            <option value="email">Email — Invoice/Tagihan</option>
+                            <option value="whatsapp_paid">WhatsApp — Konfirmasi Lunas</option>
+                            <option value="email_paid">Email — Konfirmasi Lunas</option>
+                            <option value="whatsapp_quotation">WhatsApp — Penawaran</option>
+                            <option value="email_quotation">Email — Penawaran</option>
                         </select>
                     </div>
                     <div class="mb-3">

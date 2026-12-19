@@ -7,12 +7,15 @@ use App\Models\InvoiceItem;
 use App\Models\Client;
 use App\Models\BusinessProfile;
 use App\Models\MessageTemplate;
+use App\Models\NotificationLog;
 use App\Services\ActivityLogger;
+use App\Services\WhatsAppService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Facades\Mail;
 use App\Mail\InvoiceSendToClient;
+use App\Mail\InvoicePaidSendToClient;
 
 class InvoiceController extends Controller
 {
@@ -180,8 +183,28 @@ class InvoiceController extends Controller
         $businessProfile = BusinessProfile::current();
         $waTemplate = MessageTemplate::forType('whatsapp');
         $emailTemplate = MessageTemplate::forType('email');
+        $waPaidTemplate = MessageTemplate::forType('whatsapp_paid');
+        $emailPaidTemplate = MessageTemplate::forType('email_paid');
+        $waConfigured = app(WhatsAppService::class)->isConfigured();
+        $paidWaSent = $this->paidWhatsAppSent($invoice->id);
+        $paidWaLog = NotificationLog::where('invoice_id', $invoice->id)
+            ->where('channel', 'whatsapp')
+            ->where('type', 'paid')
+            ->where('status', 'sent')
+            ->latest('sent_at')
+            ->first();
 
-        return view('invoices.show', compact('invoice', 'businessProfile', 'waTemplate', 'emailTemplate'));
+        return view('invoices.show', compact(
+            'invoice',
+            'businessProfile',
+            'waTemplate',
+            'emailTemplate',
+            'waPaidTemplate',
+            'emailPaidTemplate',
+            'waConfigured',
+            'paidWaSent',
+            'paidWaLog'
+        ));
     }
 
     public function edit(Invoice $invoice)
@@ -284,12 +307,23 @@ class InvoiceController extends Controller
             ->with('success', 'Invoice berhasil dihapus!');
     }
 
-    public function markAsPaid(Invoice $invoice)
+    public function markAsPaid(Request $request, Invoice $invoice)
     {
         $this->forbidKlien();
         $this->authorizeInvoice($invoice);
         $invoice->markAsPaid();
         ActivityLogger::log('invoice.paid', 'Invoice', 'Menandai invoice ' . $invoice->invoice_number . ' sebagai LUNAS');
+
+        // Opsional: langsung kirim bukti lunas via WhatsApp (Fonnte) saat ditandai lunas
+        if ($request->boolean('notify_wa')) {
+            $waResult = $this->sendWaViaFonnte($invoice, 'paid');
+            $msg = 'Invoice berhasil ditandai lunas! ✅';
+            $msg .= $waResult['status'] === 'success'
+                ? ' Bukti lunas terkirim via WhatsApp.'
+                : ' Gagal kirim WA bukti lunas: ' . $waResult['message'];
+            return back()->with($waResult['status'] === 'success' ? 'success' : 'warning', $msg);
+        }
+
         return back()->with('success', 'Invoice berhasil ditandai lunas! ✅');
     }
 
@@ -315,11 +349,38 @@ class InvoiceController extends Controller
         return $pdf->download("Invoice-{$invoice->invoice_number}.pdf");
     }
 
+    /** PDF Bukti Lunas — hanya untuk invoice yang sudah lunas. */
+    public function downloadPaidPdf(Invoice $invoice)
+    {
+        $this->authorizeInvoice($invoice);
+
+        if (!$invoice->is_paid) {
+            return back()->with('error', 'Invoice belum lunas — PDF bukti lunas tidak tersedia.');
+        }
+
+        $invoice->load(['items', 'payments']);
+        $businessProfile = BusinessProfile::where('user_id', $invoice->user_id)->first();
+
+        $pdf = Pdf::loadView('invoices.pdf-paid', compact('invoice', 'businessProfile'));
+        return $pdf->download("Bukti-Lunas-{$invoice->invoice_number}.pdf");
+    }
+
+    /** Generate konten PDF bukti lunas (dipakai email lampiran & download). */
+    private function renderPaidPdf(Invoice $invoice): string
+    {
+        $invoice->load(['items', 'payments']);
+        $businessProfile = BusinessProfile::where('user_id', $invoice->user_id)->first();
+
+        return Pdf::loadView('invoices.pdf-paid', compact('invoice', 'businessProfile'))->output();
+    }
+
+    /**
+     * Kirim tagihan via WhatsApp — OTOMATIS lewat API Fonnte (tanpa buka WA Web).
+     */
     public function sendWhatsApp(Request $request, Invoice $invoice)
     {
         $this->forbidKlien();
         $this->authorizeInvoice($invoice);
-        $invoice->markAsSent();
 
         $businessProfile = BusinessProfile::current();
         $template = MessageTemplate::forType('whatsapp');
@@ -328,26 +389,156 @@ class InvoiceController extends Controller
             ? $template->getParsedBody($invoice)
             : $this->getDefaultWaMessage($invoice, $businessProfile);
 
-        $phone = $this->normalizeWaPhone($invoice->client_phone);
+        $invoice->markAsSent();
 
-        if (!$phone) {
-            return back()->with('error', 'Nomor HP klien tidak tersedia / tidak valid.');
+        ActivityLogger::log('invoice.send-wa', 'Invoice', 'Mengirim invoice ' . $invoice->invoice_number . ' via WhatsApp (Fonnte) ke ' . $invoice->client_name);
+
+        $result = $this->sendWaViaFonnte($invoice, 'invoice', $message);
+
+        if ($result['status'] === 'success') {
+            return back()->with('success', 'Tagihan berhasil dikirim via WhatsApp (Fonnte) ke ' . $invoice->client_name . ' ✅');
         }
 
-        // Mobile → buka aplikasi WhatsApp (wa.me)
-        // Desktop  → langsung WhatsApp Web (web.whatsapp.com)
-        $isMobile = preg_match(
-            '/(android|iphone|ipad|ipod|opera mini|iemobile|mobile|webos)/i',
-            (string) $request->userAgent()
+        return back()->with('error', 'Gagal mengirim WhatsApp: ' . $result['message']);
+    }
+
+    /**
+     * Kirim BUKTI LUNAS via WhatsApp — otomatis lewat API Fonnte.
+     */
+    public function sendPaidWhatsApp(Request $request, Invoice $invoice)
+    {
+        $this->forbidKlien();
+        $this->authorizeInvoice($invoice);
+
+        if (!$invoice->is_paid) {
+            return back()->with('error', 'Invoice belum lunas — bukti lunas tidak bisa dikirim.');
+        }
+
+        // PENJAGAAN ANTI-DUPLIKAT: blokir jika bukti lunas via WA sudah pernah terkirim,
+        // kecuali klik "Kirim Ulang" (force=1).
+        $sudahTerkirim = NotificationLog::where('invoice_id', $invoice->id)
+            ->where('channel', 'whatsapp')
+            ->where('type', 'paid')
+            ->where('status', 'sent')
+            ->exists();
+
+        if ($sudahTerkirim && !$request->boolean('force')) {
+            return back()->with('error', 'Bukti lunas via WhatsApp untuk invoice ini sudah pernah dikirim sebelumnya. Gunakan tombol "Kirim Ulang" jika benar-benar ingin mengirim lagi.');
+        }
+
+        $businessProfile = BusinessProfile::current();
+        $template = MessageTemplate::forType('whatsapp_paid');
+
+        $message = $template
+            ? $template->getParsedBody($invoice)
+            : $this->getDefaultPaidWaMessage($invoice, $businessProfile);
+
+        ActivityLogger::log('invoice.send-wa-paid', 'Invoice', 'Mengirim bukti lunas ' . $invoice->invoice_number . ' via WhatsApp (Fonnte) ke ' . $invoice->client_name);
+
+        $result = $this->sendWaViaFonnte($invoice, 'paid', $message);
+
+        if ($result['status'] === 'success') {
+            return back()->with('success', 'Bukti lunas berhasil dikirim via WhatsApp (Fonnte) ke ' . $invoice->client_name . ' ✅');
+        }
+
+        return back()->with('error', 'Gagal mengirim WhatsApp: ' . $result['message']);
+    }
+
+    /**
+     * Kirim email BUKTI LUNAS ke klien dengan lampiran PDF ber-stempel LUNAS.
+     */
+    public function sendPaidEmail(Request $request, Invoice $invoice)
+    {
+        $this->forbidKlien();
+        $this->authorizeInvoice($invoice);
+
+        if (!$invoice->is_paid) {
+            return back()->with('error', 'Invoice belum lunas — bukti lunas tidak bisa dikirim.');
+        }
+
+        $request->validate([
+            'subject' => 'required|string|max:255',
+            'message' => 'required|string',
+        ]);
+
+        $businessProfile = BusinessProfile::where('user_id', $invoice->user_id)->first();
+        $pdfData = $this->renderPaidPdf($invoice);
+
+        Mail::to($invoice->client_email)->send(
+            new InvoicePaidSendToClient($invoice, $businessProfile, $request->subject, $request->message, $pdfData)
         );
 
-        ActivityLogger::log('invoice.send-wa', 'Invoice', 'Mengirim invoice ' . $invoice->invoice_number . ' via WhatsApp ke ' . $invoice->client_name);
+        NotificationLog::create([
+            'invoice_id' => $invoice->id,
+            'user_id' => $invoice->user_id,
+            'channel' => 'email',
+            'type' => 'paid',
+            'sent_at' => now(),
+            'status' => 'sent',
+            'message' => mb_substr($request->message, 0, 500),
+        ]);
 
-        $waUrl = $isMobile
-            ? "https://wa.me/{$phone}?text=" . urlencode($message)
-            : "https://web.whatsapp.com/send?phone={$phone}&text=" . urlencode($message);
+        ActivityLogger::log('invoice.send-email-paid', 'Invoice', 'Mengirim bukti lunas ' . $invoice->invoice_number . ' via Email (lampiran PDF) ke ' . $invoice->client_email);
 
-        return redirect()->away($waUrl);
+        return back()->with('success', 'Email bukti lunas + PDF terkirim ke ' . $invoice->client_email . ' ✅');
+    }
+
+    /**
+     * Eksekusi pengiriman WA via Fonnte + catat ke NotificationLog.
+     */
+    private function sendWaViaFonnte(Invoice $invoice, string $type, ?string $message = null): array
+    {
+        if (!$invoice->client_phone) {
+            return ['status' => 'error', 'message' => 'Nomor HP klien tidak tersedia.'];
+        }
+
+        // ANTI DOBEL-KLIK: blokir jika notifikasi WA dengan tipe yang sama terkirim < 60 detik lalu,
+        // agar klien tidak menerima pesan duplikat saat tombol ditekan berkali-kali.
+        $baruSajaTerkirim = NotificationLog::where('invoice_id', $invoice->id)
+            ->where('channel', 'whatsapp')
+            ->where('type', $type)
+            ->where('status', 'sent')
+            ->where('sent_at', '>=', now()->subMinute())
+            ->exists();
+
+        if ($baruSajaTerkirim) {
+            return ['status' => 'error', 'message' => 'Notifikasi WhatsApp serupa baru saja dikirim. Tunggu sebentar sebelum mengirim lagi.'];
+        }
+
+        $message ??= $type === 'paid'
+            ? $this->getDefaultPaidWaMessage($invoice, BusinessProfile::current())
+            : $this->getDefaultWaMessage($invoice, BusinessProfile::current());
+
+        $result = app(WhatsAppService::class)->send($invoice->client_phone, $message);
+
+        // Catat log dengan aman — hindari crash bila terjadi race/insert ganda.
+        try {
+            NotificationLog::create([
+                'invoice_id' => $invoice->id,
+                'user_id' => $invoice->user_id,
+                'channel' => 'whatsapp',
+                'type' => $type,
+                'sent_at' => now(),
+                'status' => $result['status'] === 'success' ? 'sent' : 'failed',
+                'message' => mb_substr($message, 0, 500),
+            ]);
+        } catch (\Throwable $e) {
+            report($e);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Cek apakah bukti lunas via WhatsApp sudah pernah terkirim untuk invoice ini.
+     */
+    private function paidWhatsAppSent(int $invoiceId): bool
+    {
+        return NotificationLog::where('invoice_id', $invoiceId)
+            ->where('channel', 'whatsapp')
+            ->where('type', 'paid')
+            ->where('status', 'sent')
+            ->exists();
     }
 
     /**
@@ -516,6 +707,26 @@ class InvoiceController extends Controller
 
         $msg .= "Link Invoice: " . route('invoices.public', $invoice->id) . "\n\n";
         $msg .= "Terima kasih.";
+
+        return $msg;
+    }
+
+    /** Pesan WA default untuk konfirmasi/bukti LUNAS. */
+    private function getDefaultPaidWaMessage(Invoice $invoice, $profile): string
+    {
+        $msg = "Halo {$invoice->client_name},\n\n";
+        $msg .= "✅ *PEMBAYARAN LUNAS* ✅\n\n";
+        $msg .= "Terima kasih, pembayaran untuk invoice berikut telah kami terima:\n";
+        $msg .= "No. Invoice: {$invoice->invoice_number}\n";
+        $msg .= "Total Dibayar: Rp " . number_format($invoice->total, 0, ',', '.') . "\n";
+        $msg .= "Tanggal Lunas: " . ($invoice->paid_at?->format('d/m/Y') ?? now()->format('d/m/Y')) . "\n\n";
+        $msg .= "Invoice berstatus LUNAS dapat dilihat/diunduh di:\n";
+        $msg .= route('invoices.public', $invoice->id) . "\n\n";
+        $msg .= "Terima kasih atas kepercayaan Anda! 🙏";
+
+        if ($profile && $profile->business_name) {
+            $msg .= "\n\n— {$profile->business_name}";
+        }
 
         return $msg;
     }

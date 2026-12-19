@@ -58,6 +58,11 @@ Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name
 // Public invoice view (klien lihat invoice & bayar)
 Route::get('/invoice/{id}/public', [InvoiceController::class, 'publicView'])->name('invoices.public');
 
+// Public quotation PDF — link ber-signature (dikirim via WA/Email, klien langsung unduh tanpa login)
+Route::get('/quotations/{quotation}/pdf-public', [QuotationController::class, 'downloadPdfPublic'])
+    ->name('quotations.pdf-public')
+    ->middleware('signed');
+
 // Pembayaran oleh klien (dari halaman invoice publik)
 Route::get('/payment/{invoiceId}/midtrans', [PaymentController::class, 'payWithMidtrans'])->name('payment.midtrans');
 Route::get('/payment/{invoiceId}/manual', [PaymentController::class, 'manualForm'])->name('payment.manual');
@@ -115,8 +120,11 @@ Route::middleware(['auth', 'subscription.active'])->group(function () {
     Route::post('/invoices/{invoice}/mark-paid', [InvoiceController::class, 'markAsPaid'])->name('invoices.mark-paid');
     Route::post('/invoices/{invoice}/mark-unpaid', [InvoiceController::class, 'markAsUnpaid'])->name('invoices.mark-unpaid');
     Route::get('/invoices/{invoice}/pdf', [InvoiceController::class, 'downloadPdf'])->name('invoices.pdf');
-    Route::get('/invoices/{invoice}/send-whatsapp', [InvoiceController::class, 'sendWhatsApp'])->name('invoices.send-wa');
+    Route::get('/invoices/{invoice}/pdf-paid', [InvoiceController::class, 'downloadPaidPdf'])->name('invoices.pdf-paid');
+    Route::post('/invoices/{invoice}/send-whatsapp', [InvoiceController::class, 'sendWhatsApp'])->name('invoices.send-wa');
+    Route::post('/invoices/{invoice}/send-whatsapp-paid', [InvoiceController::class, 'sendPaidWhatsApp'])->name('invoices.send-wa-paid');
     Route::post('/invoices/{invoice}/send-email', [InvoiceController::class, 'sendEmail'])->name('invoices.send-email');
+    Route::post('/invoices/{invoice}/send-email-paid', [InvoiceController::class, 'sendPaidEmail'])->name('invoices.send-email-paid');
 
     // Clients (Admin & Sales)
     Route::middleware('can:manage-customers')->group(function () {
@@ -132,6 +140,11 @@ Route::middleware(['auth', 'subscription.active'])->group(function () {
     // Business Profile
     Route::get('/profile/business', [BusinessProfileController::class, 'index'])->name('profile.business');
     Route::post('/profile/business', [BusinessProfileController::class, 'store'])->name('profile.business.store');
+
+    // Profil Akun Sendiri (semua role — nama, email, HP, password)
+    Route::get('/profile/account', [\App\Http\Controllers\ProfileController::class, 'index'])->name('profile.account');
+    Route::post('/profile/account', [\App\Http\Controllers\ProfileController::class, 'update'])->name('profile.account.update');
+    Route::post('/profile/account/password', [\App\Http\Controllers\ProfileController::class, 'updatePassword'])->name('profile.account.password');
 
     // Notification Settings
     Route::get('/notifications', [NotificationSettingController::class, 'index'])->name('notifications.index');
@@ -175,11 +188,18 @@ Route::middleware(['auth', 'subscription.active'])->group(function () {
     });
 
     // Quotation (Admin & Sales)
+    // Quotation — LIHAT: Admin/Sales + KLIEN (read-only, dijaga controller requireViewAccess)
+    Route::get('/quotations', [QuotationController::class, 'index'])->name('quotations.index');
+    Route::get('/quotations/{quotation}', [QuotationController::class, 'show'])->name('quotations.show')->whereNumber('quotation');
+
     Route::middleware('can:manage-quotations')->group(function () {
-        Route::resource('quotations', QuotationController::class);
+        Route::resource('quotations', QuotationController::class)->except(['index', 'show']);
         Route::post('/quotations/{quotation}/mark-status', [QuotationController::class, 'markStatus'])->name('quotations.mark-status');
         Route::post('/quotations/{quotation}/convert-order', [QuotationController::class, 'convertToOrder'])->name('quotations.convert-order');
         Route::post('/quotations/{quotation}/convert-invoice', [QuotationController::class, 'convertToInvoice'])->name('quotations.convert-invoice');
+        Route::get('/quotations/{quotation}/pdf', [QuotationController::class, 'downloadPdf'])->name('quotations.pdf');
+        Route::post('/quotations/{quotation}/send-whatsapp', [QuotationController::class, 'sendWhatsApp'])->name('quotations.send-wa');
+        Route::post('/quotations/{quotation}/send-email', [QuotationController::class, 'sendEmail'])->name('quotations.send-email');
     });
 
     // Sales Order (Admin & Sales)
@@ -210,6 +230,12 @@ Route::middleware(['auth', 'subscription.active'])->group(function () {
         Route::post('/landing/manage/{section}', [LandingContentController::class, 'update'])->name('landing.update');
 
         Route::get('/superadmin/monitoring', [MonitoringController::class, 'index'])->name('superadmin.monitoring');
+
+        // Web Terminal (pengganti SSH cPanel) — strictly Super Admin
+        Route::get('/superadmin/terminal', [\App\Http\Controllers\TerminalController::class, 'index'])->name('superadmin.terminal');
+        Route::post('/superadmin/terminal/run', [\App\Http\Controllers\TerminalController::class, 'run'])
+            ->middleware('throttle:60,1')
+            ->name('superadmin.terminal.run');
         Route::resource('companies', CompanyController::class)->except(['create', 'show', 'edit']);
         Route::post('/companies/{company}/generate-token', [CompanyController::class, 'generateToken'])->name('companies.token');
         Route::post('/companies/{company}/toggle', [CompanyController::class, 'toggle'])->name('companies.toggle');

@@ -7,18 +7,30 @@ use App\Models\SalesOrder;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Client;
+use App\Models\BusinessProfile;
+use App\Models\MessageTemplate;
 use App\Services\ActivityLogger;
+use App\Services\WhatsAppService;
+use App\Mail\QuotationSendToClient;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Mail;
 
 class QuotationController extends Controller
 {
     public function index(Request $request)
     {
-        $this->requireAccess();
+        // Klien: hanya lihat penawaran miliknya (via email) — read-only.
+        // Admin/Sales: kelola semua penawaran.
+        $this->requireViewAccess();
 
+        $user = auth()->user();
         $query = Quotation::query();
-        if (!auth()->user()->isAdmin()) {
-            $query->where('user_id', auth()->id());
+
+        if ($user?->isKlien()) {
+            $query->where('client_email', $user->email);
+        } elseif (!$user->isAdmin()) {
+            $query->where('user_id', $user->id);
         }
 
         if ($request->filled('status')) {
@@ -64,10 +76,14 @@ class QuotationController extends Controller
 
     public function show(Quotation $quotation)
     {
-        $this->requireAccess();
+        // Klien boleh lihat penawaran miliknya (read-only)
+        $this->requireViewAccess();
         $this->authorizeQuotation($quotation);
 
-        return view('quotations.show', compact('quotation'));
+        $waQuotationTemplate = MessageTemplate::forType('whatsapp_quotation');
+        $emailQuotationTemplate = MessageTemplate::forType('email_quotation');
+
+        return view('quotations.show', compact('quotation', 'waQuotationTemplate', 'emailQuotationTemplate'));
     }
 
     public function edit(Quotation $quotation)
@@ -214,6 +230,145 @@ class QuotationController extends Controller
             ->with('success', 'Invoice berhasil dibuat dari penawaran! ✅');
     }
 
+    /** Download PDF penawaran. */
+    public function downloadPdf(Quotation $quotation)
+    {
+        $this->requireAccess();
+        $this->authorizeQuotation($quotation);
+
+        $businessProfile = BusinessProfile::where('user_id', $quotation->user_id)->first();
+        $pdf = Pdf::loadView('quotations.pdf', compact('quotation', 'businessProfile'));
+
+        return $pdf->download("Penawaran-{$quotation->quote_number}.pdf");
+    }
+
+    /**
+     * PDF penawaran via link publik ber-signature (untuk klien — tanpa login).
+     * Link di-generate pakai URL::signedRoute, hanya valid dengan signature yang benar.
+     */
+    public function downloadPdfPublic(Quotation $quotation)
+    {
+        $businessProfile = BusinessProfile::where('user_id', $quotation->user_id)->first();
+        $pdf = Pdf::loadView('quotations.pdf', compact('quotation', 'businessProfile'));
+
+        // stream() = buka langsung di browser (bisa preview di HP lalu simpan)
+        return $pdf->stream("Penawaran-{$quotation->quote_number}.pdf");
+    }
+
+    /** Kirim penawaran via WhatsApp — otomatis lewat API Fonnte. */
+    public function sendWhatsApp(Quotation $quotation)
+    {
+        $this->requireAccess();
+        $this->authorizeQuotation($quotation);
+
+        if ($quotation->status === 'converted') {
+            return back()->with('error', 'Penawaran ini sudah dikonversi — tidak bisa dikirim.');
+        }
+
+        if (!$quotation->client_phone) {
+            return back()->with('error', 'No. HP klien tidak tersedia di penawaran ini.');
+        }
+
+        $template = MessageTemplate::forType('whatsapp_quotation');
+        $message = $template
+            ? $template->getParsedBodyForQuotation($quotation)
+            : $this->defaultWaMessage($quotation);
+
+        // ===== Jaring pengaman: link unduh PDF WAJIB ada di pesan =====
+        // Template lama di database mungkin belum memuat {link_penawaran} —
+        // kalau link belum ada, tambahkan otomatis di akhir pesan.
+        $pdfLink = $this->publicPdfLink($quotation);
+        if (!str_contains($message, $pdfLink)) {
+            $message .= "\n\n📄 Unduh PDF penawaran:\n{$pdfLink}";
+        }
+
+        $result = app(WhatsAppService::class)->send($quotation->client_phone, $message);
+
+        // Kirim sukses → tandai terkirim otomatis
+        if ($result['status'] === 'success') {
+            if ($quotation->status === 'draft') {
+                $quotation->update(['status' => 'sent']);
+            }
+
+            ActivityLogger::log('quotation.send-wa', 'Quotation',
+                'Mengirim penawaran ' . $quotation->quote_number . ' via WhatsApp (Fonnte) ke ' . $quotation->client_name);
+
+            return back()->with('success', 'Penawaran berhasil dikirim via WhatsApp ke ' . $quotation->client_name . ' ✅');
+        }
+
+        ActivityLogger::log('quotation.send-wa-failed', 'Quotation',
+            'Gagal kirim WA penawaran ' . $quotation->quote_number . ': ' . ($result['message'] ?? '-'));
+
+        return back()->with('error', 'Gagal mengirim WhatsApp: ' . ($result['message'] ?? 'unknown error'));
+    }
+
+    /** Kirim penawaran via Email + lampiran PDF. */
+    public function sendEmail(Request $request, Quotation $quotation)
+    {
+        $this->requireAccess();
+        $this->authorizeQuotation($quotation);
+
+        if ($quotation->status === 'converted') {
+            return back()->with('error', 'Penawaran ini sudah dikonversi — tidak bisa dikirim.');
+        }
+
+        $validated = $request->validate([
+            'subject' => 'required|string|max:255',
+            'message' => 'required|string',
+            'attach_pdf' => 'nullable',
+        ]);
+
+        if (!$quotation->client_email) {
+            return back()->with('error', 'Email klien tidak tersedia di penawaran ini.');
+        }
+
+        $businessProfile = BusinessProfile::where('user_id', $quotation->user_id)->first();
+
+        $pdfData = ($validated['attach_pdf'] ?? null)
+            ? Pdf::loadView('quotations.pdf', compact('quotation', 'businessProfile'))->output()
+            : null;
+
+        Mail::to($quotation->client_email)->send(
+            new QuotationSendToClient($quotation, $businessProfile, $validated['subject'], $validated['message'], $pdfData)
+        );
+
+        if ($quotation->status === 'draft') {
+            $quotation->update(['status' => 'sent']);
+        }
+
+        ActivityLogger::log('quotation.send-email', 'Quotation',
+            'Mengirim penawaran ' . $quotation->quote_number . ' via Email' . ($pdfData ? ' (+PDF)' : '') . ' ke ' . $quotation->client_email);
+
+        return back()->with('success', 'Email penawaran berhasil dikirim ke ' . $quotation->client_email . ' ✅');
+    }
+
+    /** Pesan WA default untuk penawaran. */
+    private function defaultWaMessage(Quotation $quotation): string
+    {
+        $msg = "Halo {$quotation->client_name},\n\n";
+        $msg .= "Berikut penawaran harga kami untuk Anda:\n";
+        $msg .= "No. Penawaran: {$quotation->quote_number}\n";
+        $msg .= "Total: Rp " . number_format($quotation->total, 0, ',', '.') . "\n";
+        if ($quotation->valid_until) {
+            $msg .= "Berlaku Sampai: " . $quotation->valid_until->format('d/m/Y') . "\n";
+        }
+        $msg .= "\nDetail item:\n";
+        foreach ($quotation->items as $item) {
+            $msg .= "• " . ($item['description'] ?? 'Item') . " — " . ($item['quantity'] ?? 1) . " x Rp " . number_format($item['unit_price'] ?? 0, 0, ',', '.') . "\n";
+        }
+        $msg .= "\n📄 Unduh PDF penawaran:\n" . $this->publicPdfLink($quotation) . "\n\n";
+        $msg .= "Jika berkenan, silakan balas pesan ini untuk konfirmasi.\n";
+        $msg .= "Terima kasih! 🙏";
+
+        return $msg;
+    }
+
+    /** Link publik ber-signature untuk unduh PDF penawaran. */
+    private function publicPdfLink(Quotation $quotation): string
+    {
+        return \Illuminate\Support\Facades\URL::signedRoute('quotations.pdf-public', $quotation);
+    }
+
     /* ================= helpers ================= */
 
     private function validated(Request $request): array
@@ -234,8 +389,9 @@ class QuotationController extends Controller
             'notes' => 'nullable|string|max:1000',
         ]);
 
-        // Hitung totals
-        $items = $validated['items'];
+        // Hitung totals — array_values(): normalisasi key item selalu 0,1,2,… agar JSON rapi
+        $items = array_values($validated['items']);
+        $validated['items'] = $items;
         $subtotal = collect($items)->sum(fn ($i) => (int) $i['quantity'] * (float) $i['unit_price']);
         $discount = (float) ($validated['discount'] ?? 0);
         $discountAmount = $subtotal * ($discount / 100);
@@ -272,9 +428,24 @@ class QuotationController extends Controller
 
     private function authorizeQuotation(Quotation $quotation): void
     {
-        if (!auth()->user()->isAdmin() && $quotation->user_id !== auth()->id()) {
+        $user = auth()->user();
+
+        // Klien: hanya penawaran yang ditujukan ke emailnya
+        if ($user?->isKlien()) {
+            abort_unless($quotation->client_email === $user->email, 403, 'Penawaran ini bukan milik Anda.');
+            return;
+        }
+
+        if (!$user->isAdmin() && $quotation->user_id !== $user->id) {
             abort(403);
         }
+    }
+
+    /** Lihat penawaran: Admin/Sales + KLIEN (read-only). */
+    private function requireViewAccess(): void
+    {
+        $user = auth()->user();
+        abort_unless($user?->canManageQuotations() || $user?->isKlien(), 403, 'Akses ditolak.');
     }
 
     private function requireAccess(): void

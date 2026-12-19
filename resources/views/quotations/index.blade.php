@@ -1,16 +1,20 @@
 @extends('layouts.app')
 @section('title', 'Quotation')
 
+@php $isKlien = auth()->user()?->isKlien(); @endphp
+
 @section('content')
 
 <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
     <div>
-        <h3 class="fw-bold mb-0">📝 Quotation (Penawaran)</h3>
-        <small class="text-muted">Buat penawaran, konversi ke order atau invoice saat disetujui.</small>
+        <h3 class="fw-bold mb-0">📝 {{ $isKlien ? 'Penawaran Saya' : 'Quotation (Penawaran)' }}</h3>
+        <small class="text-muted">{{ $isKlien ? 'Penawaran yang dibuat untuk Anda — hanya dapat dilihat.' : 'Buat penawaran, konversi ke order atau invoice saat disetujui.' }}</small>
     </div>
+    @if(!$isKlien)
     <a href="{{ route('quotations.create') }}" class="btn btn-brand text-white">
         <i class="bi bi-plus-lg"></i> Buat Penawaran
     </a>
+    @endif
 </div>
 
 <!-- Filter -->
@@ -58,7 +62,7 @@
                     </td>
                     <td class="text-end actions-cell" data-label="Aksi">
                         <a href="{{ route('quotations.show', $q) }}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-eye"></i></a>
-                        @if(!in_array($q->status, ['accepted', 'converted']))
+                        @if(!$isKlien && !in_array($q->status, ['accepted', 'converted']))
                         <a href="{{ route('quotations.edit', $q) }}" class="btn btn-sm btn-outline-primary"><i class="bi bi-pencil"></i></a>
                         @endif
                     </td>
@@ -69,7 +73,7 @@
     </div>
     <div class="p-3 d-flex justify-content-center">{{ $quotations->links() }}</div>
     @else
-    <div class="empty-state"><i class="bi bi-file-earmark-text"></i><h5>Belum ada penawaran</h5><p>Buat penawaran pertama untuk klien Anda.</p></div>
+    <div class="empty-state"><i class="bi bi-file-earmark-text"></i><h5>Belum ada penawaran</h5><p>{{ $isKlien ? 'Belum ada penawaran untuk Anda saat ini.' : 'Buat penawaran pertama untuk klien Anda.' }}</p></div>
     @endif
 </div>
 

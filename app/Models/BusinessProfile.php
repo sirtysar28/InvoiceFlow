@@ -14,6 +14,7 @@ class BusinessProfile extends Model
         'company_id',
         'business_name',
         'logo',
+        'signature',
         'address',
         'phone',
         'email',

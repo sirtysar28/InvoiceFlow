@@ -206,7 +206,9 @@ class SalesOrderController extends Controller
             'notes' => 'nullable|string|max:1000',
         ]);
 
-        $items = $validated['items'];
+        // array_values(): normalisasi key item selalu 0,1,2,… agar JSON rapi
+        $items = array_values($validated['items']);
+        $validated['items'] = $items;
         $subtotal = collect($items)->sum(fn ($i) => (int) $i['quantity'] * (float) $i['unit_price']);
 
         $validated['items'] = $items;

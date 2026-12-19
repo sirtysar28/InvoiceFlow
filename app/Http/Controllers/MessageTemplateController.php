@@ -49,7 +49,7 @@ class MessageTemplateController extends Controller
     {
         $validated = $request->validate([
             'name' => 'required|string|max:100',
-            'type' => 'required|in:whatsapp,email',
+            'type' => 'required|in:whatsapp,email,whatsapp_paid,email_paid,whatsapp_quotation,email_quotation',
             'subject' => 'nullable|string|max:255',
             'body' => 'required|string',
         ]);
